@@ -1,0 +1,58 @@
+name: Build allplay-tesla
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            g++ cmake make pkg-config openssl \
+            libssl-dev libbluetooth-dev libdbus-1-dev dbus-daemon libavformat-dev \
+            libexpat1-dev libcurl4-openssl-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libva-dev libasound2-dev libopus-dev libcairo2-dev libx11-dev \
+            libxrender-dev libxcomposite-dev libxdamage1 xauth xvfb xdotool \
+            python3 fonts-dejavu-core curl ca-certificates dpkg
+
+      - name: Prepare Qt 4.8.7 Linux headers
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/qt4-deb /tmp/qt4-extract /tmp/qt4-include
+          curl -fsSL "https://mirrors.aliyun.com/ubuntu/pool/universe/q/qt4-x11/libqt4-dev_4.8.7%2Bdfsg-7ubuntu1_amd64.deb" -o /tmp/qt4-deb/libqt4-dev.deb
+          dpkg-deb -x /tmp/qt4-deb/libqt4-dev.deb /tmp/qt4-extract
+          cp -a /tmp/qt4-extract/usr/include/qt4/. /tmp/qt4-include/
+          if [ -d /tmp/qt4-extract/usr/include/x86_64-linux-gnu/qt4 ]; then
+            cp -a /tmp/qt4-extract/usr/include/x86_64-linux-gnu/qt4/. /tmp/qt4-include/
+          fi
+          ls -la /tmp/qt4-include/QtCore/QObject /tmp/qt4-include/QtCore/qconfig.h
+          grep QT_VERSION_STR /tmp/qt4-include/QtCore/qglobal.h
+
+      - name: Build FFmpeg static library
+        run: ./scripts/build-ffmpeg.sh --native --jobs "$(nproc)"
+
+      - name: Compile allplay-tesla
+        env:
+          QT4_INCLUDE: /tmp/qt4-include
+        run: ./scripts/build.sh --native --jobs "$(nproc)"
+
+      - name: Package dist/allplay-tesla
+        run: |
+          mkdir -p dist
+          cmake --install build/release --prefix dist/allplay-tesla
+          tar -C dist -czf allplay-tesla-deploy.tar.gz allplay-tesla
+          sha256sum allplay-tesla-deploy.tar.gz
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: allplay-tesla-dist
+          path: allplay-tesla-deploy.tar.gz
